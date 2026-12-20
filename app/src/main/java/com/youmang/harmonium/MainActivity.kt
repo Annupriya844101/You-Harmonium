@@ -200,7 +200,7 @@ private class HarmoniumView(context: android.content.Context) : View(context) {
             if(idx<0) idx=whiteKeys.indexOfFirst { it.contains(e.x,e.y) }
             if(idx>=0 && idx!=active) {
                 active=idx
-                audio.play(midi[idx]+(octave-2)*12+scale,bellowsOn=true)
+                audio.play(midi[idx]+(octave-2)*12+scale,air=true)
                 invalidate()
             }
             return true
