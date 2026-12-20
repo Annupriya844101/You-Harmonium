@@ -20,7 +20,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(30, 17, 11)
         window.navigationBarColor = Color.rgb(20, 12, 8)
-        setContentView(HarmoniumView())
+        setContentView(HarmoniumView(this))
     }
 }
 
