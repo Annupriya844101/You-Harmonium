@@ -23,166 +23,184 @@ class MainActivity : Activity() {
 
 private class HarmoniumView(context: android.content.Context) : View(context) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val keys = ArrayList<RectF>()
+    private val whiteKeys = ArrayList<RectF>()
     private val blackKeys = ArrayList<Pair<Int, RectF>>()
-    private val controlRects = ArrayList<RectF>()
-    private val controlNames = arrayOf("OCT −", "OCT +", "SA −", "SA +", "DRONE")
+    private val controls = ArrayList<Pair<String, RectF>>()
+    private val nav = ArrayList<Pair<String, RectF>>()
     private var octave = 0
-    private var transpose = 0
+    private var scale = 0
     private var active = -1
     private var drone = false
-    private var bellowsOn = true
+    private var recording = false
+    private var metronome = false
+    private var selectedTab = 0
     private val audio = NoteEngine()
-    private val names = arrayOf("Sa","Re","Ga","Ma","Pa","Dha","Ni","Sa","Re","Ga","Ma","Pa")
+    private val names = arrayOf("Sa","Re","Ga","Ma","Pa","Dha","Ni","Sa'","Re'","Ga'","Ma'","Pa'")
     private val midi = intArrayOf(60,62,64,65,67,69,71,72,74,76,77,79)
     private val blackAfter = intArrayOf(0,1,3,4,5,7,8,10)
 
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
         val w=width.toFloat(); val h=height.toFloat()
-        c.drawColor(Color.rgb(20,14,11))
-        p.shader=LinearGradient(0f,0f,w,h,Color.rgb(48,31,22),Color.rgb(13,10,9),Shader.TileMode.CLAMP)
+        c.drawColor(Color.rgb(22,13,8))
+        p.shader=LinearGradient(0f,0f,w,h,Color.rgb(68,35,16),Color.rgb(15,9,6),Shader.TileMode.CLAMP)
         c.drawRect(0f,0f,w,h,p); p.shader=null
-        drawHeader(c,w)
-        val cabinet=RectF(w*.035f,h*.205f,w*.965f,h*.94f)
-        p.shader=LinearGradient(cabinet.left,cabinet.top,cabinet.right,cabinet.bottom,
-            intArrayOf(Color.rgb(171,105,54),Color.rgb(89,47,26),Color.rgb(43,25,17)),null,Shader.TileMode.CLAMP)
-        c.drawRoundRect(cabinet,28f,28f,p); p.shader=null
-        p.color=Color.rgb(224,166,98); p.style=Paint.Style.STROKE; p.strokeWidth=3f
-        c.drawRoundRect(RectF(cabinet.left+7,cabinet.top+7,cabinet.right-7,cabinet.bottom-7),23f,23f,p)
-        p.style=Paint.Style.FILL
-        drawWoodGrain(c,cabinet)
-        drawGrille(c,w,h)
-        drawBellows(c,w,h)
+        val frame=RectF(7f,7f,w-7f,h-7f)
+        p.shader=LinearGradient(0f,frame.top,0f,frame.bottom,Color.rgb(128,67,29),Color.rgb(48,22,11),Shader.TileMode.CLAMP)
+        c.drawRoundRect(frame,18f,18f,p); p.shader=null
+        p.color=Color.rgb(222,174,104); p.style=Paint.Style.STROKE; p.strokeWidth=2f
+        c.drawRoundRect(RectF(12f,12f,w-12f,h-12f),15f,15f,p); p.style=Paint.Style.FILL
+
+        drawTopBar(c,w,h)
+        drawControlDeck(c,w,h)
         drawKeyboard(c,w,h)
-        drawFooter(c,w,h)
+        drawNavigation(c,w,h)
     }
 
-    private fun drawHeader(c:Canvas,w:Float) {
-        p.color=Color.rgb(248,222,178); p.typeface=Typeface.create("serif",Typeface.BOLD); p.textSize=25f
-        c.drawText("YOU HARMONIUM",24f,38f,p)
-        p.color=Color.rgb(183,147,108); p.typeface=Typeface.DEFAULT; p.textSize=10f
-        c.drawText("CLASSICAL • REED ORGAN • OFFLINE",26f,55f,p)
-        p.color=Color.rgb(212,177,132); p.textSize=11f
-        val status="SA " + (12+transpose) + "  •  OCT  " + (octave+1)
-        c.drawText(status,w-p.measureText(status)-24f,38f,p)
-        p.color=Color.rgb(76,54,38); c.drawRoundRect(RectF(22f,68f,w-22f,105f),12f,12f,p)
-        controlRects.clear()
-        val gap=7f; val left=30f; val total=w-60f; val cw=(total-gap*4)/5f
-        for(i in controlNames.indices) {
-            val r=RectF(left+i*(cw+gap),73f,left+i*(cw+gap)+cw,100f)
-            controlRects.add(r)
-            p.color=if(i==4 && drone) Color.rgb(176,112,53) else Color.rgb(45,32,25)
-            c.drawRoundRect(r,7f,7f,p)
-            p.color=Color.rgb(246,222,185); p.textSize=10f; p.typeface=Typeface.DEFAULT_BOLD
-            val t=controlNames[i]; c.drawText(t,r.centerX()-p.measureText(t)/2,r.centerY()+3.5f,p)
+    private fun panel(c:Canvas,r:RectF,rad:Float=12f) {
+        p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,Color.rgb(88,43,19),Color.rgb(29,15,9),Shader.TileMode.CLAMP)
+        c.drawRoundRect(r,rad,rad,p); p.shader=null
+        p.color=Color.rgb(180,126,66); p.style=Paint.Style.STROKE; p.strokeWidth=1.3f
+        c.drawRoundRect(RectF(r.left+2,r.top+2,r.right-2,r.bottom-2),rad-2,rad-2,p); p.style=Paint.Style.FILL
+    }
+
+    private fun text(c:Canvas,s:String,x:Float,y:Float,size:Float,color:Int,bold:Boolean=false) {
+        p.color=color; p.textSize=size; p.typeface=if(bold) Typeface.create("serif",Typeface.BOLD) else Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        c.drawText(s,x,y,p)
+    }
+
+    private fun drawTopBar(c:Canvas,w:Float,h:Float) {
+        val top=h*.025f; val bottom=h*.19f
+        panel(c,RectF(w*.015f,top,w*.985f,bottom),14f)
+        text(c,"☰",w*.035f,h*.125f,25f,Color.rgb(245,220,177),true)
+        text(c,"♬",w*.105f,h*.112f,31f,Color.rgb(238,191,112),true)
+        p.textSize=if(w<800) 21f else 27f; p.typeface=Typeface.create("serif",Typeface.BOLD); p.color=Color.rgb(255,225,173)
+        val title="You-Harmonium"; c.drawText(title,w*.5f-p.measureText(title)/2,h*.105f,p)
+        p.textSize=10f; p.typeface=Typeface.DEFAULT; p.color=Color.rgb(213,178,137)
+        val sub="VIRTUAL INDIAN HARMONIUM  •  OFFLINE"; c.drawText(sub,w*.5f-p.measureText(sub)/2,h*.145f,p)
+        val labels=arrayOf(if(recording) "● REC" else "REC","MET","MIX","SONG","⚙")
+        controls.clear()
+        val bw=w*.065f; val gap=w*.009f; val right=w*.975f
+        for(i in labels.indices) {
+            val r=RectF(right-(labels.size-i)*bw-(labels.size-i-1)*gap,h*.055f,right-(labels.size-i-1)*bw-(labels.size-i-1)*gap,h*.155f)
+            controls.add(Pair(labels[i],r)); panel(c,r,9f)
+            val color=if(i==0 && recording) Color.rgb(255,72,54) else Color.rgb(248,221,177)
+            p.textSize=if(i==0) 12f else 16f; p.typeface=Typeface.DEFAULT_BOLD; p.color=color
+            c.drawText(labels[i],r.centerX()-p.measureText(labels[i])/2,r.centerY()+5f,p)
         }
     }
 
-    private fun drawWoodGrain(c:Canvas,r:RectF) {
-        p.style=Paint.Style.STROKE; p.strokeWidth=1f
-        for(i in 0..8) {
-            p.color=Color.argb(28,255,210,150)
-            val y=r.top+22+i*17f
-            c.drawLine(r.left+12,y,r.right-12,y+((i%3)-1)*3f,p)
-        }
-        p.style=Paint.Style.FILL
-    }
+    private fun drawControlDeck(c:Canvas,w:Float,h:Float) {
+        val y1=h*.215f; val y2=h*.385f
+        val boxes=arrayOf(
+            RectF(w*.025f,y1,w*.19f,y2),
+            RectF(w*.20f,y1,w*.36f,y2),
+            RectF(w*.37f,y1,w*.63f,y2),
+            RectF(w*.64f,y1,w*.86f,y2),
+            RectF(w*.875f,y1,w*.975f,y2)
+        )
+        boxes.forEach { panel(c,it,11f) }
+        text(c,"SCALE",boxes[0].left+12,y1+17,10f,Color.rgb(219,178,126),true)
+        text(c,"‹",boxes[0].left+15,y1+57,24f,Color.rgb(255,224,176),true)
+        text(c,arrayOf("C","D","E","F","G","A","B")[scale],boxes[0].centerX()-5,y1+56,20f,Color.WHITE,true)
+        text(c,"›",boxes[0].right-29,y1+57,24f,Color.rgb(255,224,176),true)
 
-    private fun drawGrille(c:Canvas,w:Float,h:Float) {
-        val r=RectF(w*.075f,h*.255f,w*.925f,h*.47f)
-        p.color=Color.rgb(28,19,14); c.drawRoundRect(r,13f,13f,p)
-        p.color=Color.rgb(176,129,76); p.style=Paint.Style.STROKE; p.strokeWidth=2f
-        c.drawRoundRect(RectF(r.left+4,r.top+4,r.right-4,r.bottom-4),10f,10f,p); p.style=Paint.Style.FILL
-        p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,Color.rgb(65,43,29),Color.rgb(18,14,11),Shader.TileMode.CLAMP)
-        c.drawRoundRect(RectF(r.left+9,r.top+9,r.right-9,r.bottom-9),8f,8f,p); p.shader=null
-        p.color=Color.argb(115,211,172,111); p.strokeWidth=1.2f
-        var x=r.left+15
-        while(x<r.right-12) { c.drawLine(x,r.top+12,x,r.bottom-12,p); x+=13f }
-        var y=r.top+13
-        while(y<r.bottom-10) { c.drawLine(r.left+12,y,r.right-12,y,p); y+=13f }
-        p.color=Color.rgb(231,192,132); p.textSize=10f; p.typeface=Typeface.DEFAULT_BOLD
-        c.drawText("YOU  •  HANDCRAFTED SOUND",r.centerX()-76,r.bottom-9,p)
-    }
+        text(c,"OCTAVE",boxes[1].left+12,y1+17,10f,Color.rgb(219,178,126),true)
+        text(c,"−",boxes[1].left+17,y1+57,22f,Color.WHITE,true)
+        text(c,(octave+4).toString(),boxes[1].centerX()-5,y1+55,20f,Color.WHITE,true)
+        text(c,"+",boxes[1].right-31,y1+57,22f,Color.WHITE,true)
 
-    private fun drawBellows(c:Canvas,w:Float,h:Float) {
-        val r=RectF(w*.09f,h*.50f,w*.91f,h*.625f)
-        p.color=Color.rgb(30,20,15); c.drawRoundRect(r,8f,8f,p)
-        p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,Color.rgb(104,42,29),Color.rgb(43,19,17),Shader.TileMode.CLAMP)
-        c.drawRoundRect(RectF(r.left+5,r.top+5,r.right-5,r.bottom-5),6f,6f,p); p.shader=null
-        p.color=Color.rgb(205,157,94); p.strokeWidth=2f
-        for(i in 0..14) {
-            val x=r.left+12+(r.width()-24)*i/14f
-            c.drawLine(x,r.top+8,x+if(i%2==0) -3f else 3f,r.bottom-8,p)
+        text(c,"SOUND PRESET",boxes[2].left+15,y1+18,10f,Color.rgb(219,178,126),true)
+        text(c,"〰  Harmonium  •  Classic  ▾",boxes[2].left+20,y1+53,if(w<800) 13f else 18f,Color.rgb(255,225,178),true)
+        text(c,"DRONE (SA)",boxes[3].left+14,y1+18,10f,Color.rgb(219,178,126),true)
+        val opts=arrayOf("OFF","SA","PA","SA+PA")
+        for(i in opts.indices) {
+            val r=RectF(boxes[3].left+10+i*(boxes[3].width()-20)/4,y1+32,boxes[3].left+10+(i+1)*(boxes[3].width()-20)/4-3,y2-10)
+            p.color=if((i==0 && !drone)||(i==1 && drone)) Color.rgb(173,105,38) else Color.rgb(45,25,14)
+            c.drawRoundRect(r,6f,6f,p); p.color=Color.rgb(255,231,191); p.textSize=10f; p.typeface=Typeface.DEFAULT_BOLD
+            c.drawText(opts[i],r.centerX()-p.measureText(opts[i])/2,r.centerY()+4,p)
         }
-        p.color=Color.rgb(241,210,162); p.textSize=10f; p.typeface=Typeface.DEFAULT_BOLD
-        c.drawText(if(bellowsOn) "AIR FLOW  •  ACTIVE" else "AIR FLOW  •  MUTED",r.left+12,r.centerY()+4,p)
-        val handle=RectF(r.right-58,r.top+7,r.right-12,r.bottom-7)
-        p.color=if(bellowsOn) Color.rgb(194,131,65) else Color.rgb(75,57,46)
-        c.drawRoundRect(handle,5f,5f,p)
+        text(c,"VOL",boxes[4].centerX()-11,y1+18,10f,Color.rgb(219,178,126),true)
+        p.color=Color.rgb(230,183,105); p.style=Paint.Style.STROKE; p.strokeWidth=5f
+        c.drawCircle(boxes[4].centerX(),y1+62,20f,p); p.style=Paint.Style.FILL
+        p.color=Color.rgb(255,225,176); c.drawCircle(boxes[4].centerX(),y1+62,13f,p)
+        text(c,"85%",boxes[4].centerX()-11,y2-8,10f,Color.rgb(255,232,197),true)
+
+        // Decorative bellows strip
+        val b=RectF(w*.025f,h*.405f,w*.975f,h*.465f)
+        panel(c,b,7f)
+        p.color=Color.rgb(121,40,27); c.drawRoundRect(RectF(b.left+7,b.top+5,b.right-7,b.bottom-5),5f,5f,p)
+        p.color=Color.rgb(214,158,91); p.strokeWidth=1.4f
+        for(i in 0..30) { val x=b.left+12+(b.width()-24)*i/30f; c.drawLine(x,b.top+8,x+if(i%2==0) -2f else 2f,b.bottom-8,p) }
+        text(c,"BELLOWS  •  AIR FLOW",b.left+16,b.centerY()+4,10f,Color.rgb(255,220,174),true)
+        text(c,"READY",b.right-62,b.centerY()+4,10f,Color.rgb(255,220,174),true)
     }
 
     private fun drawKeyboard(c:Canvas,w:Float,h:Float) {
-        val area=RectF(w*.065f,h*.655f,w*.935f,h*.885f)
-        p.color=Color.rgb(22,15,11); c.drawRoundRect(RectF(area.left-8,area.top-8,area.right+8,area.bottom+9),13f,13f,p)
-        val gap=2.5f; val kw=(area.width()-gap*11)/12f
-        keys.clear(); blackKeys.clear()
+        val area=RectF(w*.025f,h*.49f,w*.975f,h*.84f)
+        panel(c,RectF(area.left-5,area.top-5,area.right+5,area.bottom+5),10f)
+        val gap=2f; val kw=(area.width()-gap*11)/12f
+        whiteKeys.clear(); blackKeys.clear()
         for(i in 0..11) {
-            val l=area.left+i*(kw+gap)
-            val r=RectF(l,area.top,l+kw,area.bottom)
-            keys.add(r)
-            p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,
-                if(active==i) Color.rgb(255,226,163) else Color.rgb(255,251,237),
-                if(active==i) Color.rgb(211,163,86) else Color.rgb(194,177,148),Shader.TileMode.CLAMP)
+            val r=RectF(area.left+i*(kw+gap),area.top,area.left+i*(kw+gap)+kw,area.bottom)
+            whiteKeys.add(r)
+            p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,if(active==i) Color.rgb(255,221,151) else Color.rgb(255,250,231),Color.rgb(193,169,133),Shader.TileMode.CLAMP)
             c.drawRoundRect(r,5f,5f,p); p.shader=null
-            p.color=Color.rgb(103,76,51); p.style=Paint.Style.STROKE; p.strokeWidth=1f
-            c.drawRoundRect(r,5f,5f,p); p.style=Paint.Style.FILL
-            p.color=Color.rgb(58,42,30); p.textSize=if(w<500) 10f else 14f; p.typeface=Typeface.create("serif",Typeface.BOLD)
-            val label=names[i]; c.drawText(label,r.centerX()-p.measureText(label)/2,r.bottom-12f,p)
+            p.color=Color.rgb(110,77,43); p.style=Paint.Style.STROKE; p.strokeWidth=1f; c.drawRoundRect(r,5f,5f,p); p.style=Paint.Style.FILL
+            p.color=Color.rgb(54,38,25); p.textSize=if(w<800) 12f else 16f; p.typeface=Typeface.create("serif",Typeface.BOLD)
+            c.drawText(names[i],r.centerX()-p.measureText(names[i])/2,r.bottom-15f,p)
         }
         for(base in blackAfter) {
-            val center=area.left+(base+1)*(kw+gap)-kw*.16f
-            val bw=kw*.48f
-            val r=RectF(center-bw/2,area.top+2,center+bw/2,area.top+area.height()*.55f)
+            val center=area.left+(base+1)*(kw+gap)-kw*.16f; val bw=kw*.46f
+            val r=RectF(center-bw/2,area.top+2,center+bw/2,area.top+area.height()*.57f)
             blackKeys.add(Pair(base,r))
-            p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,Color.rgb(76,69,61),Color.rgb(10,9,8),Shader.TileMode.CLAMP)
-            c.drawRoundRect(r,4f,4f,p); p.shader=null
-            p.color=Color.rgb(170,139,99); p.style=Paint.Style.STROKE; p.strokeWidth=1f; c.drawRoundRect(r,4f,4f,p); p.style=Paint.Style.FILL
+            p.shader=LinearGradient(r.left,r.top,r.right,r.bottom,Color.rgb(75,70,64),Color.rgb(7,7,7),Shader.TileMode.CLAMP)
+            c.drawRoundRect(r,5f,5f,p); p.shader=null
+            p.color=Color.rgb(173,135,83); p.style=Paint.Style.STROKE; p.strokeWidth=1f; c.drawRoundRect(r,5f,5f,p); p.style=Paint.Style.FILL
         }
-        p.color=Color.rgb(236,203,153); p.textSize=9f; p.typeface=Typeface.DEFAULT
-        c.drawText("BASS",area.left,area.bottom+17,p)
-        c.drawText("TREBLE",area.right-42,area.bottom+17,p)
+        text(c,"BASS",area.left+5,area.bottom+15,9f,Color.rgb(235,199,147))
+        text(c,"TREBLE",area.right-48,area.bottom+15,9f,Color.rgb(235,199,147))
     }
 
-    private fun drawFooter(c:Canvas,w:Float,h:Float) {
-        p.color=Color.rgb(168,132,93); p.textSize=9f; p.typeface=Typeface.DEFAULT
-        c.drawText("TOUCH & HOLD TO PLAY  •  SLIDE ACROSS KEYS",24f,h-12f,p)
-        val t="VOL  85%"; c.drawText(t,w-p.measureText(t)-24f,h-12f,p)
+    private fun drawNavigation(c:Canvas,w:Float,h:Float) {
+        val y=h*.875f; val bottom=h*.975f
+        val labels=arrayOf("Keyboard","Chords","Loops","Tabla","Tuner","Lessons","Songs")
+        nav.clear()
+        val gap=w*.008f; val left=w*.025f; val total=w*.95f; val bw=(total-gap*6)/7
+        for(i in labels.indices) {
+            val r=RectF(left+i*(bw+gap),y,left+i*(bw+gap)+bw,bottom)
+            nav.add(Pair(labels[i],r))
+            p.color=if(i==selectedTab) Color.rgb(146,82,29) else Color.rgb(45,24,13)
+            c.drawRoundRect(r,8f,8f,p)
+            p.color=if(i==selectedTab) Color.rgb(255,206,111) else Color.rgb(209,177,137)
+            p.style=Paint.Style.STROKE; p.strokeWidth=if(i==selectedTab) 2.5f else 1f; c.drawRoundRect(r,8f,8f,p); p.style=Paint.Style.FILL
+            p.textSize=if(w<800) 10f else 13f; p.typeface=Typeface.DEFAULT_BOLD
+            c.drawText(labels[i],r.centerX()-p.measureText(labels[i])/2,r.centerY()+4,p)
+        }
     }
 
     override fun onTouchEvent(e:MotionEvent):Boolean {
-        if(e.action==MotionEvent.ACTION_DOWN) {
-            for(i in controlRects.indices) if(controlRects[i].contains(e.x,e.y)) {
-                when(i) {
-                    0 -> octave=(octave-1).coerceAtLeast(-2)
-                    1 -> octave=(octave+1).coerceAtMost(2)
-                    2 -> transpose=(transpose-1).coerceAtLeast(-6)
-                    3 -> transpose=(transpose+1).coerceAtMost(6)
-                    4 -> drone=!drone
-                }
-                invalidate(); return true
-            }
-            if(e.y>height*.50f && e.y<height*.64f) {
-                bellowsOn=!bellowsOn; invalidate(); return true
-            }
-        }
         if(e.action==MotionEvent.ACTION_DOWN || e.action==MotionEvent.ACTION_MOVE) {
+            if(e.action==MotionEvent.ACTION_DOWN) {
+                for(i in controls.indices) if(controls[i].second.contains(e.x,e.y)) {
+                    when(i) { 0 -> recording=!recording; 1 -> metronome=!metronome; 2 -> drone=!drone; 3 -> selectedTab=6; 4 -> selectedTab=0 }
+                    invalidate(); return true
+                }
+                if(e.y>height*.215f && e.y<height*.385f) {
+                    val w=width.toFloat(); val x=e.x
+                    if(x<w*.19f) scale=(scale+1)%7
+                    else if(x<w*.36f) octave=(octave+1)%5
+                    else if(x>w*.64f && x<w*.86f) drone=!drone
+                    invalidate(); return true
+                }
+                for(i in nav.indices) if(nav[i].second.contains(e.x,e.y)) { selectedTab=i; invalidate(); return true }
+            }
             var idx=-1
             for(j in blackKeys.indices.reversed()) if(blackKeys[j].second.contains(e.x,e.y)) { idx=blackKeys[j].first; break }
-            if(idx<0) idx=keys.indexOfFirst { it.contains(e.x,e.y) }
+            if(idx<0) idx=whiteKeys.indexOfFirst { it.contains(e.x,e.y) }
             if(idx>=0 && idx!=active) {
                 active=idx
-                audio.play(midi[idx]+octave*12+transpose,bellowsOn)
+                audio.play(midi[idx]+(octave-2)*12+scale,bellowsOn=true)
                 invalidate()
             }
             return true
