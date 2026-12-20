@@ -30,6 +30,7 @@ private class HarmoniumView(context: android.content.Context) : View(context) {
     private var octave = 0
     private var scale = 0
     private var active = -1
+    private val pointerNotes = HashMap<Int, Int>()
     private var drone = false
     private var recording = false
     private var metronome = false
@@ -179,34 +180,61 @@ private class HarmoniumView(context: android.content.Context) : View(context) {
         }
     }
 
+    private fun keyAt(x:Float,y:Float):Int {
+        for(j in blackKeys.indices.reversed()) if(blackKeys[j].second.contains(x,y)) return blackKeys[j].first
+        return whiteKeys.indexOfFirst { it.contains(x,y) }
+    }
+    private fun releasePointer(id:Int) {
+        pointerNotes.remove(id)
+        audio.noteOff(id)
+    }
     override fun onTouchEvent(e:MotionEvent):Boolean {
-        if(e.action==MotionEvent.ACTION_DOWN || e.action==MotionEvent.ACTION_MOVE) {
-            if(e.action==MotionEvent.ACTION_DOWN) {
-                for(i in controls.indices) if(controls[i].second.contains(e.x,e.y)) {
+        val action=e.actionMasked
+        val index=e.actionIndex
+        val id=e.getPointerId(index)
+        if(action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_POINTER_DOWN) {
+            val x=e.getX(index); val y=e.getY(index)
+            if(action==MotionEvent.ACTION_DOWN) {
+                for(i in controls.indices) if(controls[i].second.contains(x,y)) {
                     when(i) { 0 -> recording=!recording; 1 -> metronome=!metronome; 2 -> drone=!drone; 3 -> selectedTab=6; 4 -> selectedTab=0 }
                     invalidate(); return true
                 }
-                if(e.y>height*.215f && e.y<height*.385f) {
-                    val w=width.toFloat(); val x=e.x
+                if(y>height*.215f && y<height*.385f) {
+                    val w=width.toFloat()
                     if(x<w*.19f) scale=(scale+1)%7
                     else if(x<w*.36f) octave=(octave+1)%5
                     else if(x>w*.64f && x<w*.86f) drone=!drone
                     invalidate(); return true
                 }
-                for(i in nav.indices) if(nav[i].second.contains(e.x,e.y)) { selectedTab=i; invalidate(); return true }
+                for(i in nav.indices) if(nav[i].second.contains(x,y)) { selectedTab=i; invalidate(); return true }
             }
-            var idx=-1
-            for(j in blackKeys.indices.reversed()) if(blackKeys[j].second.contains(e.x,e.y)) { idx=blackKeys[j].first; break }
-            if(idx<0) idx=whiteKeys.indexOfFirst { it.contains(e.x,e.y) }
-            if(idx>=0 && idx!=active) {
-                active=idx
-                audio.play(midi[idx]+(octave-2)*12+scale,air=true)
-                invalidate()
+            val key=keyAt(x,y)
+            if(key>=0) {
+                val note=midi[key]+(octave-2)*12+scale
+                pointerNotes[id]=note; active=key; audio.noteOn(id,note); invalidate()
             }
             return true
         }
-        if(e.action==MotionEvent.ACTION_UP || e.action==MotionEvent.ACTION_CANCEL) {
-            active=-1; audio.stop(); invalidate(); return true
+        if(action==MotionEvent.ACTION_MOVE) {
+            for(i in 0 until e.pointerCount) {
+                val pid=e.getPointerId(i); val key=keyAt(e.getX(i),e.getY(i))
+                if(key>=0) {
+                    val note=midi[key]+(octave-2)*12+scale
+                    if(pointerNotes[pid]!=note) {
+                        releasePointer(pid); pointerNotes[pid]=note; audio.noteOn(pid,note); active=key
+                    }
+                } else if(pointerNotes.containsKey(pid)) releasePointer(pid)
+            }
+            invalidate(); return true
+        }
+        if(action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_POINTER_UP) {
+            releasePointer(id)
+            if(action==MotionEvent.ACTION_UP) { pointerNotes.keys.toList().forEach { audio.noteOff(it) }; pointerNotes.clear(); active=-1 }
+            invalidate(); return true
+        }
+        if(action==MotionEvent.ACTION_CANCEL) {
+            pointerNotes.keys.toList().forEach { audio.noteOff(it) }; pointerNotes.clear()
+            active=-1; audio.stopAll(); invalidate(); return true
         }
         return true
     }
@@ -214,35 +242,49 @@ private class HarmoniumView(context: android.content.Context) : View(context) {
 }
 
 private class NoteEngine {
-    private val running=AtomicBoolean(false)
-    @Volatile private var worker:Thread?=null
-    @Synchronized fun play(note:Int,air:Boolean) {
-        stop(); running.set(true)
-        worker=Thread {
-            val rate=44100
-            val min=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
-            val track=AudioTrack(AudioManager.STREAM_MUSIC,rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,min,AudioTrack.MODE_STREAM)
-            try {
-                track.play()
-                val buf=ShortArray(1024); val freq=440.0*Math.pow(2.0,(note-69)/12.0)
-                var phase=0.0
-                while(running.get()) {
-                    for(i in buf.indices) {
-                        val x=phase
-                        val sample=sin(x)+.48*sin(2*x)+.22*sin(3*x)+.10*sin(4*x)+.04*sin(5*x)
-                        buf[i]=(sample*(if(air) .86 else .35)*3900).toInt().coerceIn(-32767,32767).toShort()
-                        phase+=2.0*PI*freq/rate
-                        if(phase>2.0*PI) phase-=2.0*PI
+    private data class Voice(val note:Int,var phase:Double=0.0)
+    private val lock=Any()
+    private val voices=HashMap<Int,Voice>()
+    @Volatile private var running=true
+    private val rate=44100
+    private val worker=Thread { renderLoop() }.apply { name="HarmoniumAudio"; priority=Thread.MAX_PRIORITY; start() }
+
+    fun noteOn(pointer:Int,note:Int) { synchronized(lock) { voices[pointer]=Voice(note) } }
+    fun noteOff(pointer:Int) { synchronized(lock) { voices.remove(pointer) } }
+    fun stopAll() { synchronized(lock) { voices.clear() } }
+
+    private fun renderLoop() {
+        val min=AudioTrack.getMinBufferSize(rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(4096)
+        val track=AudioTrack(AudioManager.STREAM_MUSIC,rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,min,AudioTrack.MODE_STREAM)
+        val buffer=ShortArray(512)
+        try {
+            track.play()
+            while(running) {
+                val snapshot=synchronized(lock) { voices.values.toList() }
+                for(i in buffer.indices) {
+                    var mixed=0.0
+                    for(v in snapshot) {
+                        val freq=440.0*Math.pow(2.0,(v.note-69)/12.0)
+                        val x=v.phase
+                        val reed=sin(x)+.58*sin(2*x+.018)+.31*sin(3*x)+.17*sin(4*x+.03)+.09*sin(5*x)
+                        mixed+=reed*(1.0+.025*sin(x*.997))
+                        v.phase+=2.0*PI*freq/rate
+                        if(v.phase>=2.0*PI) v.phase-=2.0*PI
                     }
-                    track.write(buf,0,buf.size)
+                    val gain=if(snapshot.isEmpty()) 0.0 else .78/snapshot.size.toDouble()
+                    buffer[i]=(kotlin.math.tanh(mixed*gain*1.65)*21000.0).toInt().coerceIn(-32767,32767).toShort()
                 }
-            } catch (_:Exception) { } finally { try { track.stop() } catch (_:Exception) {}; track.release() }
-        }.also { it.start() }
+                track.write(buffer,0,buffer.size)
+            }
+        } catch (_:Exception) {
+        } finally {
+            try { track.pause(); track.flush(); track.stop() } catch (_:Exception) {}
+            track.release()
+        }
     }
-    @Synchronized fun stop() {
-        running.set(false)
-        try { worker?.join(180) } catch (_:InterruptedException) {}
-        worker=null
+
+    fun release() {
+        running=false; stopAll()
+        try { worker.join(500) } catch (_:InterruptedException) { Thread.currentThread().interrupt() }
     }
-    fun release()=stop()
 }
